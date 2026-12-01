@@ -35,6 +35,9 @@
 //!   (`tab-drag-over`, null when it leaves), finds the drop target itself
 //!   and shows it. Without known window positions (Wayland) there is never
 //!   a window under the pointer, and tabs are only torn off.
+//! - **Pages following their window** (Windows): a WebView2 can stop telling
+//!   its page about its size; windows are resynced when they are shown or
+//!   restored, and when the monitors change ([`crate::webview2`]).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -51,6 +54,7 @@ use tauri::{
 use tokio::sync::Notify;
 
 use crate::state::AppState;
+use crate::webview2;
 
 pub const MAIN: &str = "main";
 
@@ -122,6 +126,8 @@ struct Entry {
     open: bool,
     /// Shown at least once; geometry is tracked from then on.
     shown: bool,
+    /// Minimized when it last moved or was resized.
+    minimized: bool,
     /// Show once the page has loaded (false: launched into the tray).
     show_on_load: bool,
     /// The user agreed to close it although shells are running.
@@ -140,6 +146,7 @@ impl Entry {
             saved,
             open: true,
             shown: false,
+            minimized: false,
             show_on_load,
             close_confirmed: false,
             incoming: Vec::new(),
@@ -426,6 +433,7 @@ pub fn init(app: &AppHandle) {
         place(&main, geometry);
     }
     show_later(app, MAIN);
+    webview2::watch(app);
     for saved in others {
         if let Err(e) = create(app, saved, !start_hidden) {
             tracing::warn!("could not reopen a window: {e}");
@@ -715,7 +723,11 @@ fn show(window: &WebviewWindow) {
     if let Some(entry) = window.state::<Windows>().lock().entry_mut(window.label()) {
         entry.shown = true;
     }
+    let hidden = !window.is_visible().unwrap_or(false);
     let _ = window.show();
+    if hidden {
+        webview2::resync(window);
+    }
 }
 
 /// Show, unminimize and focus `window`.
@@ -759,9 +771,19 @@ pub fn focused(window: &Window) {
     changed(window.app_handle());
 }
 
-/// Remembers where `window` is (moved or resized) while it is shown.
+/// Remembers where `window` is (moved or resized) while it is shown, and
+/// resyncs its page when it comes back from being minimized.
 pub fn track(window: &Window) {
-    if window.is_minimized().unwrap_or(true) || !window.is_visible().unwrap_or(false) {
+    let minimized = window.is_minimized().unwrap_or(true);
+    let windows = window.state::<Windows>();
+    let restored = windows
+        .lock()
+        .entry_mut(window.label())
+        .is_some_and(|e| std::mem::replace(&mut e.minimized, minimized) && !minimized);
+    if restored && let Some(window) = window.app_handle().get_webview_window(window.label()) {
+        webview2::resync(&window);
+    }
+    if minimized || !window.is_visible().unwrap_or(false) {
         return;
     }
     let maximized = window.is_maximized().unwrap_or(false);
@@ -769,7 +791,6 @@ pub fn track(window: &Window) {
         (false, Ok(p), Ok(s)) if s.width > 0 && s.height > 0 => Some((p, s)),
         _ => None,
     };
-    let windows = window.state::<Windows>();
     let mut inner = windows.lock();
     let Some(entry) = inner.entry_mut(window.label()).filter(|e| e.shown) else {
         return;

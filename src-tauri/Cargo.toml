@@ -36,6 +36,9 @@ uuid.workspace = true
 [target.'cfg(windows)'.dependencies]
 # Already used by tauri-plugin-autostart; used directly for a per-user login item.
 auto-launch = "0.6"
+# For the WebView2 workaround in src/webview2.rs: the same versions Tauri uses.
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_RemoteDesktop", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
