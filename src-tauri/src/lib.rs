@@ -3,6 +3,7 @@ mod error;
 mod state;
 mod streams;
 mod tray;
+mod webview2;
 mod window;
 
 use std::sync::atomic::Ordering;
